@@ -35,8 +35,10 @@ esp_err_t Page::load(Partition *partition, uint32_t sectorNumber)
 
     mPartition = partition;
     mSectorNumber = static_cast<uint16_t>(sectorNumber);
-    mUsedEntryCount = 0;
-    mErasedEntryCount = 0;
+    // The object may be reused from another sector
+    mSeqNumber = UINT32_MAX;
+    mVersion = NVS_VERSION;
+    resetToErased();
 
     Header header;
     auto rc = mPartition->read_raw(baseAddress(), &header, sizeof(header));

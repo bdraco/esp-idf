@@ -20,6 +20,8 @@
 #include <random>
 #include <cmath>
 #include <cstring>
+#include <algorithm>
+#include <vector>
 #include "test_fixtures.hpp"
 #include "spi_flash_mmap.h"
 
@@ -477,12 +479,46 @@ TEST_CASE("storage releases pages whose items were all erased", "[nvs]")
             CHECK(storage.getUsedPageCount() <= 2);
         }
     }
+    // Like stock, a sector stays physically erased, so firmware without released pages can still load the partition
+    bool erasedSectorFound = false;
+    std::vector<uint8_t> sector(nvs::Page::SEC_SIZE);
+    for (uint32_t i = 0; i < h.get_sectors() && !erasedSectorFound; ++i) {
+        TEST_ESP_OK(h.read_raw(i * nvs::Page::SEC_SIZE, sector.data(), sector.size()));
+        erasedSectorFound = std::all_of(sector.begin(), sector.end(), [](uint8_t b) { return b == 0xff; });
+    }
+    CHECK(erasedSectorFound);
+
     StoragePageCountHelper storage(&h);
     TEST_ESP_OK(storage.init(0, h.get_sectors()));
     CHECK(storage.getUsedPageCount() <= 2);
     uint32_t value;
     TEST_ESP_OK(storage.readItem(1, "value", value));
     CHECK(value == writes - 1);
+}
+
+TEST_CASE("purge erases items left on released pages", "[nvs]")
+{
+    // TC verifies that an item erased without purging, whose page is then released, is gone from flash after a
+    // namespace purge.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    nvs::Storage storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+
+    const char secret[] = "released-page-secret";
+    TEST_ESP_OK(storage.writeItem(1, nvs::ItemType::SZ, "secret", secret, sizeof(secret), false));
+    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+        TEST_ESP_OK(storage.writeItem(2, "filler", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+    }
+    TEST_ESP_OK(storage.eraseItem(1, nvs::ItemType::SZ, "secret", false));
+    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+        TEST_ESP_OK(storage.writeItem(2, "filler", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+    }
+
+    TEST_ESP_OK(storage.purgeNamespace(1));
+
+    std::vector<uint8_t> flash(h.get_sectors() * nvs::Page::SEC_SIZE);
+    TEST_ESP_OK(h.read_raw(0, flash.data(), flash.size()));
+    CHECK(std::search(flash.begin(), flash.end(), secret, secret + sizeof(secret) - 1) == flash.end());
 }
 
 TEST_CASE("storage doesn't add duplicates within one page", "[nvs]")

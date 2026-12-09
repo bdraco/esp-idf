@@ -49,6 +49,8 @@ public:
 
     esp_err_t fillStats(nvs_stats_t& nvsStats);
 
+    esp_err_t eraseReleasedSectors();
+
     uint32_t getBaseSector()
     {
         return mBaseSector;
@@ -64,6 +66,12 @@ protected:
     void releasePage(Page* page, bool needsErase);
 
     void releaseErasedPages();
+
+    static bool isErasedFullPage(const Page* page);
+
+    esp_err_t eraseFreeSector(uint32_t ringIndex);
+
+    esp_err_t keepErasedFreeSector();
 
     void pushFreeSector(uint32_t sectorNumber, bool needsErase);
 

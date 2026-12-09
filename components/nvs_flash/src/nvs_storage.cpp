@@ -944,6 +944,11 @@ esp_err_t Storage::purgeNamespace(uint8_t nsIndex){
         return ESP_ERR_NVS_NOT_INITIALIZED;
     }
 
+    auto err = mPageManager.eraseReleasedSectors();
+    if(err != ESP_OK) {
+        return err;
+    }
+
     for(auto it = std::begin(mPageManager); it != std::end(mPageManager); ++it) {
         auto err = it->purgeErasedItems(nsIndex);
         if(err != ESP_OK) {
@@ -1127,14 +1132,14 @@ bool Storage::nextEntry(nvs_opaque_iterator_t* it)
     Item item;
     esp_err_t err;
 
-    // Resume at the first page at least as new as the last one; a page that has no sequence number yet is the
-    // newest. If the last page is gone, start the next one from its first entry.
+    // Resume at the first page at least as new as the last one, skipping pages without a sequence number (they hold
+    // no items). If the last page is gone, start the next one from its first entry.
     auto page = mPageManager.begin();
     uint32_t seqNumber = 0;
-    while (page != mPageManager.end() && page->getSeqNumber(seqNumber) == ESP_OK && seqNumber < it->pageSeqNumber) {
+    while (page != mPageManager.end() && (page->getSeqNumber(seqNumber) != ESP_OK || seqNumber < it->pageSeqNumber)) {
         ++page;
     }
-    if (page == mPageManager.end() || page->getSeqNumber(seqNumber) != ESP_OK || seqNumber != it->pageSeqNumber) {
+    if (page == mPageManager.end() || seqNumber != it->pageSeqNumber) {
         it->entryIndex = 0;
     }
 
