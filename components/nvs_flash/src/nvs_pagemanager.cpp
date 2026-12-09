@@ -22,13 +22,28 @@ Page* PageManager::takePage()
     return new (nothrow) Page();
 }
 
+bool PageManager::reserveSparePage()
+{
+    if (!mSparePage) {
+        mSparePage.reset(new (nothrow) Page());
+    }
+    return mSparePage != nullptr;
+}
+
+uint32_t PageManager::freeRingIndex(uint32_t position) const
+{
+    uint32_t index = mFreeHead + position;
+    return index >= mPageCount ? index - mPageCount : index;
+}
+
+uint32_t PageManager::freeSectorNumber(uint32_t ringIndex) const
+{
+    return mBaseSector + (mFreeSectors[ringIndex].mValue & ~FREE_SECTOR_NEEDS_ERASE);
+}
+
 void PageManager::pushFreeSector(uint32_t sectorNumber, bool needsErase)
 {
-    uint32_t tail = mFreeHead + mFreeCount;
-    if (tail >= mPageCount) {
-        tail -= mPageCount;
-    }
-    mFreeSectors[tail].mValue = static_cast<uint16_t>(sectorNumber - mBaseSector) | (needsErase ? FREE_SECTOR_NEEDS_ERASE : 0);
+    mFreeSectors[freeRingIndex(mFreeCount)].mValue = static_cast<uint16_t>(sectorNumber - mBaseSector) | (needsErase ? FREE_SECTOR_NEEDS_ERASE : 0);
     ++mFreeCount;
 }
 
@@ -66,50 +81,36 @@ bool PageManager::isErasedFullPage(const Page* page)
 
 esp_err_t PageManager::eraseFreeSector(uint32_t ringIndex)
 {
-    uint16_t& entry = mFreeSectors[ringIndex].mValue;
-    uint32_t sector = mBaseSector + (entry & ~FREE_SECTOR_NEEDS_ERASE);
-    auto err = mPartition->erase_range(sector * Page::SEC_SIZE, Page::SEC_SIZE);
+    auto err = mPartition->erase_range(freeSectorNumber(ringIndex) * Page::SEC_SIZE, Page::SEC_SIZE);
     if (err == ESP_OK) {
-        entry &= ~FREE_SECTOR_NEEDS_ERASE;
+        mFreeSectors[ringIndex].mValue &= ~FREE_SECTOR_NEEDS_ERASE;
     }
     return err;
 }
 
-// Like stock NVS, keep at least one free sector physically erased: garbage collection can then move items without
-// erasing first, and firmware without released pages (after an OTA rollback) still finds a free page
-esp_err_t PageManager::keepErasedFreeSector()
+// With all, erases every free sector that is not blank: released sectors keep the erased items they held until
+// reuse, so a purge erases them. Otherwise, like stock NVS, keeps at least one free sector blank: garbage collection
+// can then move items without erasing first, and firmware without released pages (after an OTA rollback) still
+// finds a free page.
+esp_err_t PageManager::eraseFreeSectors(bool all)
 {
     if (mFreeCount == 0 || mPartition->get_readonly()) {
         return ESP_OK;
     }
-    uint32_t index = mFreeHead;
     for (uint32_t i = 0; i < mFreeCount; ++i) {
+        uint32_t index = freeRingIndex(i);
         if (!(mFreeSectors[index].mValue & FREE_SECTOR_NEEDS_ERASE)) {
-            return ESP_OK;
-        }
-        if (++index == mPageCount) {
-            index = 0;
-        }
-    }
-    return eraseFreeSector(mFreeHead);
-}
-
-// Released sectors keep the erased items they held until they are reused; erase them so a purge leaves no old data
-esp_err_t PageManager::eraseReleasedSectors()
-{
-    uint32_t index = mFreeHead;
-    for (uint32_t i = 0; i < mFreeCount; ++i) {
-        if (mFreeSectors[index].mValue & FREE_SECTOR_NEEDS_ERASE) {
+            if (!all) {
+                return ESP_OK;
+            }
+        } else if (all) {
             auto err = eraseFreeSector(index);
             if (err != ESP_OK) {
                 return err;
             }
         }
-        if (++index == mPageCount) {
-            index = 0;
-        }
     }
-    return ESP_OK;
+    return all ? ESP_OK : eraseFreeSector(mFreeHead);
 }
 
 esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t sectorCount)
@@ -125,7 +126,6 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
     mBaseSector = baseSector;
     mPageCount = sectorCount;
     mPageList.clearAndFreeNodes();
-    mSparePage.reset();
     mFreeHead = 0;
     mFreeCount = 0;
     mFreeSectors.reset(new (nothrow) FreeSector[sectorCount]);
@@ -138,14 +138,15 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
             return ESP_ERR_NO_MEM;
         }
         auto err = page->load(partition, baseSector + i);
-        uint32_t seqNumber;
-        if (err != ESP_OK || page->getSeqNumber(seqNumber) != ESP_OK) {
-            // Blank or corrupt: keep only the sector, and the object for the next one
+        if (err != ESP_OK) {
             mSparePage.reset(page);
-            if (err != ESP_OK) {
-                return err;
-            }
+            return err;
+        }
+        uint32_t seqNumber;
+        if (page->getSeqNumber(seqNumber) != ESP_OK) {
+            // Blank or corrupt: keep only the sector, and the object for the next one
             pushFreeSector(baseSector + i, page->state() != Page::PageState::UNINITIALIZED);
+            mSparePage.reset(page);
         } else {
             auto pos = std::find_if(std::begin(mPageList), std::end(mPageList), [=](const Page& page) -> bool {
                 uint32_t otherSeqNumber;
@@ -169,9 +170,9 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
             }
         }
     }
-    if (!mSparePage) {
+    if (!partition->get_readonly()) {
         // So that the first new page after boot does not depend on the heap; not fatal if it fails
-        mSparePage.reset(new (nothrow) Page());
+        reserveSparePage();
     }
 
     if (mPageList.empty()) {
@@ -260,7 +261,7 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
         if (mFreeCount == 0) {
             return ESP_ERR_NVS_NO_FREE_PAGES;
         }
-        auto eraseErr = keepErasedFreeSector();
+        auto eraseErr = eraseFreeSectors(false);
         if (eraseErr != ESP_OK) {
             return eraseErr;
         }
@@ -283,7 +284,7 @@ esp_err_t PageManager::requestNewPage()
         if (err != ESP_OK) {
             return err;
         }
-        return keepErasedFreeSector();
+        return eraseFreeSectors(false);
     }
 
     // find the page with the highest number of erased items
@@ -306,11 +307,9 @@ esp_err_t PageManager::requestNewPage()
 
     // Hold the object for the new page before marking the old one FREEING, so running out of memory cannot leave
     // a page half garbage collected
-    Page* newPageObject = takePage();
-    if (newPageObject == nullptr) {
+    if (!reserveSparePage()) {
         return ESP_ERR_NO_MEM;
     }
-    mSparePage.reset(newPageObject);
 
 #ifndef NDEBUG
     size_t usedEntries = erasedPage->getUsedEntryCount();
@@ -353,22 +352,18 @@ esp_err_t PageManager::activatePage()
     if (mFreeCount == 0) {
         return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
     }
+    if (mFreeSectors[mFreeHead].mValue & FREE_SECTOR_NEEDS_ERASE) {
+        auto err = eraseFreeSector(mFreeHead);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
     Page* p = takePage();
     if (p == nullptr) {
         return ESP_ERR_NO_MEM;
     }
-    uint16_t entry = mFreeSectors[mFreeHead].mValue;
-    p->loadErased(mPartition, mBaseSector + (entry & ~FREE_SECTOR_NEEDS_ERASE));
-    if (entry & FREE_SECTOR_NEEDS_ERASE) {
-        auto err = p->erase();
-        if (err != ESP_OK) {
-            mSparePage.reset(p);
-            return err;
-        }
-    }
-    if (++mFreeHead == mPageCount) {
-        mFreeHead = 0;
-    }
+    p->loadErased(mPartition, freeSectorNumber(mFreeHead));
+    mFreeHead = freeRingIndex(1);
     --mFreeCount;
     mPageList.push_back(p);
     p->setSeqNumber(mSeqNumber);

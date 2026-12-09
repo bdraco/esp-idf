@@ -504,15 +504,16 @@ TEST_CASE("purge erases items left on released pages", "[nvs]")
     nvs::Storage storage(&h);
     TEST_ESP_OK(storage.init(0, h.get_sectors()));
 
+    auto fillTwoPages = [&]() {
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+            TEST_ESP_OK(storage.writeItem(2, "filler", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+        }
+    };
     const char secret[] = "released-page-secret";
     TEST_ESP_OK(storage.writeItem(1, nvs::ItemType::SZ, "secret", secret, sizeof(secret), false));
-    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
-        TEST_ESP_OK(storage.writeItem(2, "filler", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
-    }
+    fillTwoPages();
     TEST_ESP_OK(storage.eraseItem(1, nvs::ItemType::SZ, "secret", false));
-    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
-        TEST_ESP_OK(storage.writeItem(2, "filler", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
-    }
+    fillTwoPages();
 
     TEST_ESP_OK(storage.purgeNamespace(1));
 
@@ -1334,14 +1335,18 @@ TEST_CASE("Iterator continues after writes release its page", "[nvs]")
     TEST_ESP_OK(nvs_open_from_partition(TEST_DEFAULT_PARTITION_NAME, "iterated", NVS_READWRITE, &iterated));
     TEST_ESP_OK(nvs_open_from_partition(TEST_DEFAULT_PARTITION_NAME, "filler", NVS_READWRITE, &filler));
 
-    // "first" and "second" each end up on their own FULL page, "third" on a newer one
-    const char *keys[] = {"first", "second", "third"};
-    for (uint32_t k = 0; k < 3; ++k) {
-        TEST_ESP_OK(nvs_set_u32(iterated, keys[k], k));
-        for (uint32_t i = 0; k < 2 && i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+    auto fillTwoPages = [&]() {
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
             TEST_ESP_OK(nvs_set_u32(filler, "f", i));
         }
-    }
+    };
+
+    // "first" and "second" each end up on their own FULL page, "third" on a newer one
+    TEST_ESP_OK(nvs_set_u32(iterated, "first", 0));
+    fillTwoPages();
+    TEST_ESP_OK(nvs_set_u32(iterated, "second", 1));
+    fillTwoPages();
+    TEST_ESP_OK(nvs_set_u32(iterated, "third", 2));
 
     nvs_iterator_t it = nullptr;
     nvs_entry_info_t info;
@@ -1353,9 +1358,7 @@ TEST_CASE("Iterator continues after writes release its page", "[nvs]")
     // Leave both pages with no items, then write until they are released
     TEST_ESP_OK(nvs_erase_key(iterated, "first"));
     TEST_ESP_OK(nvs_erase_key(iterated, "second"));
-    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
-        TEST_ESP_OK(nvs_set_u32(filler, "f", i));
-    }
+    fillTwoPages();
 
     TEST_ESP_OK(nvs_entry_next(&it));
     TEST_ESP_OK(nvs_entry_info(it, &info));

@@ -49,7 +49,7 @@ public:
 
     esp_err_t fillStats(nvs_stats_t& nvsStats);
 
-    esp_err_t eraseReleasedSectors();
+    esp_err_t eraseFreeSectors(bool all);
 
     uint32_t getBaseSector()
     {
@@ -63,15 +63,19 @@ protected:
 
     Page* takePage();
 
+    bool reserveSparePage();
+
     void releasePage(Page* page, bool needsErase);
 
     void releaseErasedPages();
 
     static bool isErasedFullPage(const Page* page);
 
-    esp_err_t eraseFreeSector(uint32_t ringIndex);
+    uint32_t freeRingIndex(uint32_t position) const;
 
-    esp_err_t keepErasedFreeSector();
+    uint32_t freeSectorNumber(uint32_t ringIndex) const;
+
+    esp_err_t eraseFreeSector(uint32_t ringIndex);
 
     void pushFreeSector(uint32_t sectorNumber, bool needsErase);
 
