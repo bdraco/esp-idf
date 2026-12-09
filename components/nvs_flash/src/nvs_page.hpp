@@ -210,7 +210,7 @@ protected:
 
 
 protected:
-    // A PageState in one byte: the states differ only in their low byte, and INVALID is zero
+    // A PageState in one byte: every state is its low byte sign-extended (INVALID is zero, the others all ones above it)
     class PackedPageState
     {
     public:
@@ -221,7 +221,7 @@ protected:
         }
         operator PageState() const
         {
-            return mValue == 0 ? PageState::INVALID : static_cast<PageState>(UINT32_C(0xffffff00) | mValue);
+            return static_cast<PageState>(static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(mValue))));
         }
         bool operator==(PageState state) const
         {
