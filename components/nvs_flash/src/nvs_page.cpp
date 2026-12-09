@@ -81,13 +81,15 @@ esp_err_t Page::load(Partition *partition, uint32_t sectorNumber)
         }
     }
 
-    // Every state must survive the byte packing
-    static_assert(PackedPageState::unpack(PackedPageState::pack(PageState::UNINITIALIZED)) == PageState::UNINITIALIZED, "");
-    static_assert(PackedPageState::unpack(PackedPageState::pack(PageState::ACTIVE)) == PageState::ACTIVE, "");
-    static_assert(PackedPageState::unpack(PackedPageState::pack(PageState::FULL)) == PageState::FULL, "");
-    static_assert(PackedPageState::unpack(PackedPageState::pack(PageState::FREEING)) == PageState::FREEING, "");
-    static_assert(PackedPageState::unpack(PackedPageState::pack(PageState::CORRUPT)) == PageState::CORRUPT, "");
-    static_assert(PackedPageState::unpack(PackedPageState::pack(PageState::INVALID)) == PageState::INVALID, "");
+    static_assert([] {
+        for (auto state : {PageState::UNINITIALIZED, PageState::ACTIVE, PageState::FULL, PageState::FREEING,
+                           PageState::CORRUPT, PageState::INVALID}) {
+            if (PackedPageState::unpack(PackedPageState::pack(state)) != state) {
+                return false;
+            }
+        }
+        return true;
+    }(), "every PageState must survive the byte packing");
 
     // The header state is not covered by the CRC, and mState keeps only its low byte, so check the full value
     switch (header.mState) {
