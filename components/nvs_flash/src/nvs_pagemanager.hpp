@@ -49,7 +49,7 @@ public:
 
     esp_err_t fillStats(nvs_stats_t& nvsStats);
 
-    esp_err_t eraseFreeSectors(bool all, uint32_t first);
+    esp_err_t eraseReleasedSectors();
 
     uint32_t getBaseSector()
     {
@@ -67,8 +67,6 @@ protected:
 
     void releasePage(Page* page, bool needsErase);
 
-    void recyclePage(Page* page);
-
     void releaseErasedPages();
 
     static bool isErasedFullPage(const Page* page);
@@ -79,7 +77,7 @@ protected:
 
     esp_err_t eraseFreeSector(uint32_t ringIndex);
 
-    void setFreeSector(uint32_t ringIndex, uint32_t sectorNumber, bool needsErase);
+    esp_err_t keepBlankSector(uint32_t first);
 
     void pushFreeSector(uint32_t sectorNumber, bool needsErase);
 
@@ -89,9 +87,6 @@ protected:
         uint16_t mValue;
     };
     static const uint16_t FREE_SECTOR_NEEDS_ERASE = 0x8000;
-    struct SeqNumber : public ExceptionlessAllocatable {
-        uint32_t mValue;
-    };
 
     TPageList mPageList;
     std::unique_ptr<FreeSector[]> mFreeSectors;

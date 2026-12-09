@@ -944,7 +944,7 @@ esp_err_t Storage::purgeNamespace(uint8_t nsIndex){
         return ESP_ERR_NVS_NOT_INITIALIZED;
     }
 
-    auto err = mPageManager.eraseFreeSectors(true, 0);
+    auto err = mPageManager.eraseReleasedSectors();
     if(err != ESP_OK) {
         return err;
     }

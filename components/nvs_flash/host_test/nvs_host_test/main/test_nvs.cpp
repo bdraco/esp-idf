@@ -446,6 +446,18 @@ TEST_CASE("can init storage in empty flash", "[nvs]")
     s_perf << "Time to init empty storage (" << h.get_sectors() << " sectors): " << NVSPartitionTestHelper::get_total_time() << " us" << std::endl;
 }
 
+static bool hasBlankSector(NVSPartitionTestHelper& h)
+{
+    std::vector<uint8_t> sector(nvs::Page::SEC_SIZE);
+    for (uint32_t i = 0; i < h.get_sectors(); ++i) {
+        TEST_ESP_OK(h.read_raw(i * nvs::Page::SEC_SIZE, sector.data(), sector.size()));
+        if (std::all_of(sector.begin(), sector.end(), [](uint8_t b) { return b == 0xff; })) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class StoragePageCountHelper : public nvs::Storage {
 public:
     using nvs::Storage::Storage;
@@ -484,13 +496,7 @@ TEST_CASE("storage releases pages whose items were all erased", "[nvs]")
         }
     }
     // Like stock, a sector stays physically erased, so firmware without released pages can still load the partition
-    bool erasedSectorFound = false;
-    std::vector<uint8_t> sector(nvs::Page::SEC_SIZE);
-    for (uint32_t i = 0; i < h.get_sectors() && !erasedSectorFound; ++i) {
-        TEST_ESP_OK(h.read_raw(i * nvs::Page::SEC_SIZE, sector.data(), sector.size()));
-        erasedSectorFound = std::all_of(sector.begin(), sector.end(), [](uint8_t b) { return b == 0xff; });
-    }
-    CHECK(erasedSectorFound);
+    CHECK(hasBlankSector(h));
 
     StoragePageCountHelper storage(&h);
     TEST_ESP_OK(storage.init(0, h.get_sectors()));
@@ -552,17 +558,6 @@ public:
     {
         return failErase ? ESP_ERR_FLASH_OP_FAIL : NVSPartitionTestHelper::erase_range(dst_offset, size);
     }
-    bool hasBlankSector()
-    {
-        std::vector<uint8_t> sector(nvs::Page::SEC_SIZE);
-        for (uint32_t i = 0; i < get_sectors(); ++i) {
-            TEST_ESP_OK(read_raw(i * nvs::Page::SEC_SIZE, sector.data(), sector.size()));
-            if (std::all_of(sector.begin(), sector.end(), [](uint8_t b) { return b == 0xff; })) {
-                return true;
-            }
-        }
-        return false;
-    }
     bool failErase = false;
 };
 
@@ -583,7 +578,7 @@ TEST_CASE("a failed erase never leaves a write done without a blank sector", "[n
     bool writeFailed = false;
     for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
         if (storage.writeItem(1, "value", value++, nvs::Page::DEFAULT_PURGE_AFTER_ERASE) == ESP_OK) {
-            CHECK(h.hasBlankSector());
+            CHECK(hasBlankSector(h));
         } else {
             writeFailed = true;
         }
