@@ -143,9 +143,21 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
 
     if (!mFreeSectors) return ESP_ERR_NO_MEM;
 
-    // Sectors that must be erased before use are kept from the end of the ring until the scan is done, then placed
-    // behind the blank ones, so that, as in stock NVS, blank sectors are used first
+    // Sectors that must be erased before use are kept from the end of the ring until the scan is done, oldest first
+    // (corrupt ones before all), then placed behind the blank ones. As in stock NVS, blank sectors are used first and
+    // then the oldest pages, so wear is spread even when the device reboots between page rollovers.
+    std::unique_ptr<SeqNumber[]> dirtySeqNumbers(new (nothrow) SeqNumber[sectorCount]);
+    if (!dirtySeqNumbers) return ESP_ERR_NO_MEM;
     uint32_t dirtyCount = 0;
+    auto queueDirtySector = [&](uint32_t sectorNumber, uint32_t seqNumber) {
+        uint32_t index = sectorCount - ++dirtyCount;
+        for (; index + 1 < sectorCount && dirtySeqNumbers[index + 1].mValue < seqNumber; ++index) {
+            dirtySeqNumbers[index] = dirtySeqNumbers[index + 1];
+            mFreeSectors[index] = mFreeSectors[index + 1];
+        }
+        dirtySeqNumbers[index].mValue = seqNumber;
+        setFreeSector(index, sectorNumber, true);
+    };
 
     for (uint32_t i = 0; i < sectorCount; ++i) {
         Page* page = takePage();
@@ -163,7 +175,7 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
             if (page->state() == Page::PageState::UNINITIALIZED) {
                 pushFreeSector(baseSector + i, false);
             } else {
-                setFreeSector(sectorCount - ++dirtyCount, baseSector + i, true);
+                queueDirtySector(baseSector + i, 0);
             }
             mSparePage.reset(page);
         } else {
@@ -189,8 +201,10 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
                 }
             }
             if (released != nullptr) {
+                uint32_t releasedSeqNumber = 0;
+                released->getSeqNumber(releasedSeqNumber);
                 mPageList.erase(released);
-                setFreeSector(sectorCount - ++dirtyCount, released->getSectorNumber(), true);
+                queueDirtySector(released->getSectorNumber(), releasedSeqNumber);
                 recyclePage(released);
             }
         }

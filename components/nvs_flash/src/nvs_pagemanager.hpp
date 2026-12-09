@@ -89,6 +89,9 @@ protected:
         uint16_t mValue;
     };
     static const uint16_t FREE_SECTOR_NEEDS_ERASE = 0x8000;
+    struct SeqNumber : public ExceptionlessAllocatable {
+        uint32_t mValue;
+    };
 
     TPageList mPageList;
     std::unique_ptr<FreeSector[]> mFreeSectors;

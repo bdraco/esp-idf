@@ -457,6 +457,10 @@ public:
         }
         return count;
     }
+    uint32_t getActiveSector()
+    {
+        return mPageManager.back().getSectorNumber();
+    }
 };
 
 TEST_CASE("storage releases pages whose items were all erased", "[nvs]")
@@ -517,6 +521,28 @@ TEST_CASE("pages released on load are used after the blank pages", "[nvs]")
         TEST_ESP_OK(storage.writeItem(1, "value", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
     }
     CHECK(NVSPartitionTestHelper::get_erase_ops() == 0);
+}
+
+TEST_CASE("reboots between page rollovers still use every sector", "[nvs]")
+{
+    // TC verifies that sectors released while loading are reused oldest first, as stock garbage collection does, so
+    // a device that reboots after each page rollover spreads its writes over every sector.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    std::vector<bool> used(h.get_sectors());
+    uint32_t value = 0;
+    // The first pass uses up the blank sectors; only the boots after it are counted
+    for (uint32_t boot = 0; boot < h.get_sectors() * 3; ++boot) {
+        if (boot == h.get_sectors()) {
+            std::fill(used.begin(), used.end(), false);
+        }
+        StoragePageCountHelper storage(&h);
+        TEST_ESP_OK(storage.init(0, h.get_sectors()));
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT; ++i) {
+            TEST_ESP_OK(storage.writeItem(1, "value", value++, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+        }
+        used[storage.getActiveSector()] = true;
+    }
+    CHECK(std::all_of(used.begin(), used.end(), [](bool u) { return u; }));
 }
 
 TEST_CASE("purge erases items left on released pages", "[nvs]")
