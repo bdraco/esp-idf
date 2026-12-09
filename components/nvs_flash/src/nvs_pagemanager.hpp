@@ -22,6 +22,8 @@ public:
 
     PageManager() {}
 
+    ~PageManager();
+
     esp_err_t load(Partition *partition, uint32_t baseSector, uint32_t sectorCount);
 
     TPageListIterator begin()
@@ -57,9 +59,28 @@ protected:
 
     esp_err_t activatePage();
 
+    Page* takePage();
+
+    void releasePage(Page* page, bool needsErase);
+
+    void releaseErasedPages();
+
+    void pushFreeSector(uint32_t sectorNumber, bool needsErase);
+
+    // A free sector keeps no Page object, only its offset from mBaseSector in a ring, oldest first.
+    // FREE_SECTOR_NEEDS_ERASE marks one that is not blank: corrupt at load, or released with its items erased.
+    struct FreeSector : public ExceptionlessAllocatable {
+        uint16_t mValue;
+    };
+    static const uint16_t FREE_SECTOR_NEEDS_ERASE = 0x8000;
+
     TPageList mPageList;
-    TPageList mFreePageList;
-    std::unique_ptr<Page[]> mPages;
+    std::unique_ptr<FreeSector[]> mFreeSectors;
+    // Kept after a page is released so that activating the next one does not allocate
+    std::unique_ptr<Page> mSparePage;
+    Partition *mPartition = nullptr;
+    uint16_t mFreeHead = 0;
+    uint16_t mFreeCount = 0;
     uint32_t mBaseSector;
     uint32_t mPageCount;
     uint32_t mSeqNumber;

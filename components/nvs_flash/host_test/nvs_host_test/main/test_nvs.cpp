@@ -444,6 +444,47 @@ TEST_CASE("can init storage in empty flash", "[nvs]")
     s_perf << "Time to init empty storage (" << h.get_sectors() << " sectors): " << NVSPartitionTestHelper::get_total_time() << " us" << std::endl;
 }
 
+class StoragePageCountHelper : public nvs::Storage {
+public:
+    using nvs::Storage::Storage;
+    size_t getUsedPageCount()
+    {
+        size_t count = 0;
+        for (auto it = mPageManager.begin(); it != mPageManager.end(); ++it) {
+            ++count;
+        }
+        return count;
+    }
+};
+
+TEST_CASE("storage releases pages whose items were all erased", "[nvs]")
+{
+    // TC verifies that a full page holding no live items leaves the page list when a new page is needed and on load,
+    // so the pages kept in use follow the live data instead of growing to the partition size, and that such a page
+    // is not erased before the blank pages are used up.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    const size_t writes = h.get_sectors() * nvs::Page::ENTRY_COUNT * 2;
+    const size_t writesBeforeWrap = (h.get_sectors() - 3) * nvs::Page::ENTRY_COUNT;
+    {
+        StoragePageCountHelper storage(&h);
+        TEST_ESP_OK(storage.init(0, h.get_sectors()));
+        NVSPartitionTestHelper::clear_stats();
+        for (uint32_t i = 0; i < writes; ++i) {
+            if (i == writesBeforeWrap) {
+                CHECK(NVSPartitionTestHelper::get_erase_ops() == 0);
+            }
+            TEST_ESP_OK(storage.writeItem(1, "value", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+            CHECK(storage.getUsedPageCount() <= 2);
+        }
+    }
+    StoragePageCountHelper storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+    CHECK(storage.getUsedPageCount() <= 2);
+    uint32_t value;
+    TEST_ESP_OK(storage.readItem(1, "value", value));
+    CHECK(value == writes - 1);
+}
+
 TEST_CASE("storage doesn't add duplicates within one page", "[nvs]")
 {
     // TC verifies that Storage.writeItem doesn't add duplicates within one page.
