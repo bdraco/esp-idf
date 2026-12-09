@@ -224,18 +224,26 @@ protected:
     class PackedPageState
     {
     public:
+        static constexpr uint8_t pack(PageState state)
+        {
+            return static_cast<uint8_t>(static_cast<uint32_t>(state));
+        }
+        static constexpr PageState unpack(uint8_t value)
+        {
+            return static_cast<PageState>(static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(value))));
+        }
         PackedPageState& operator=(PageState state)
         {
-            mValue = static_cast<uint8_t>(static_cast<uint32_t>(state));
+            mValue = pack(state);
             return *this;
         }
         operator PageState() const
         {
-            return static_cast<PageState>(static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(mValue))));
+            return unpack(mValue);
         }
         bool operator==(PageState state) const
         {
-            return mValue == static_cast<uint8_t>(static_cast<uint32_t>(state));
+            return mValue == pack(state);
         }
         bool operator!=(PageState state) const
         {
