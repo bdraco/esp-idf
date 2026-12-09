@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "nvs_pagemanager.hpp"
+#include <cstring>
 
 using namespace std;
 
@@ -41,10 +42,14 @@ uint32_t PageManager::freeSectorNumber(uint32_t ringIndex) const
     return mBaseSector + (mFreeSectors[ringIndex].mValue & ~FREE_SECTOR_NEEDS_ERASE);
 }
 
+void PageManager::setFreeSector(uint32_t ringIndex, uint32_t sectorNumber, bool needsErase)
+{
+    mFreeSectors[ringIndex].mValue = static_cast<uint16_t>(sectorNumber - mBaseSector) | (needsErase ? FREE_SECTOR_NEEDS_ERASE : 0);
+}
+
 void PageManager::pushFreeSector(uint32_t sectorNumber, bool needsErase)
 {
-    mFreeSectors[freeRingIndex(mFreeCount)].mValue = static_cast<uint16_t>(sectorNumber - mBaseSector) | (needsErase ? FREE_SECTOR_NEEDS_ERASE : 0);
-    ++mFreeCount;
+    setFreeSector(freeRingIndex(mFreeCount++), sectorNumber, needsErase);
 }
 
 // Moves a page out of use; its sector goes to the back of the free ring and is erased when it is activated again,
@@ -53,6 +58,12 @@ void PageManager::releasePage(Page* page, bool needsErase)
 {
     mPageList.erase(page);
     pushFreeSector(page->getSectorNumber(), needsErase);
+    recyclePage(page);
+}
+
+// Keeps a page object that is no longer in use as the spare, or frees it if a spare is already held
+void PageManager::recyclePage(Page* page)
+{
     if (mSparePage) {
         delete page;
     } else {
@@ -132,6 +143,10 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
 
     if (!mFreeSectors) return ESP_ERR_NO_MEM;
 
+    // Sectors that must be erased before use are kept from the end of the ring until the scan is done, then placed
+    // behind the blank ones, so that, as in stock NVS, blank sectors are used first
+    uint32_t dirtyCount = 0;
+
     for (uint32_t i = 0; i < sectorCount; ++i) {
         Page* page = takePage();
         if (page == nullptr) {
@@ -145,7 +160,11 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
         uint32_t seqNumber;
         if (page->getSeqNumber(seqNumber) != ESP_OK) {
             // Blank or corrupt: keep only the sector, and the object for the next one
-            pushFreeSector(baseSector + i, page->state() != Page::PageState::UNINITIALIZED);
+            if (page->state() == Page::PageState::UNINITIALIZED) {
+                pushFreeSector(baseSector + i, false);
+            } else {
+                setFreeSector(sectorCount - ++dirtyCount, baseSector + i, true);
+            }
             mSparePage.reset(page);
         } else {
             auto pos = std::find_if(std::begin(mPageList), std::end(mPageList), [=](const Page& page) -> bool {
@@ -159,17 +178,25 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
             }
             // Keep at most one FULL page with no items, the newest so far, so a partition full of them does not
             // need a Page object per sector while it loads; the newest stays for the recovery steps below
+            Page* released = nullptr;
             if (isErasedFullPage(page) && page != &back()) {
-                releasePage(page, true);
+                released = page;
             } else if (page == &back() && page != &mPageList.front()) {
                 auto prev = TPageListIterator(page);
                 --prev;
                 if (isErasedFullPage(prev)) {
-                    releasePage(prev, true);
+                    released = prev;
                 }
+            }
+            if (released != nullptr) {
+                mPageList.erase(released);
+                setFreeSector(sectorCount - ++dirtyCount, released->getSectorNumber(), true);
+                recyclePage(released);
             }
         }
     }
+    std::memmove(&mFreeSectors[mFreeCount], &mFreeSectors[sectorCount - dirtyCount], dirtyCount * sizeof(FreeSector));
+    mFreeCount += dirtyCount;
     if (!partition->get_readonly()) {
         // So that the first new page after boot does not depend on the heap; not fatal if it fails
         reserveSparePage();

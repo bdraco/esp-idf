@@ -496,6 +496,29 @@ TEST_CASE("storage releases pages whose items were all erased", "[nvs]")
     CHECK(value == writes - 1);
 }
 
+TEST_CASE("pages released on load are used after the blank pages", "[nvs]")
+{
+    // TC verifies that a full page with no live items, released while loading, goes behind the blank pages, so a
+    // reboot before each page rollover does not keep erasing the same sectors while blank ones stay unused.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    {
+        nvs::Storage storage(&h);
+        TEST_ESP_OK(storage.init(0, h.get_sectors()));
+        // The first page fills and is left with no live items; the value moves on to the second page
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT + 10; ++i) {
+            TEST_ESP_OK(storage.writeItem(1, "value", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+        }
+    }
+
+    nvs::Storage storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+    NVSPartitionTestHelper::clear_stats();
+    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT; ++i) {
+        TEST_ESP_OK(storage.writeItem(1, "value", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+    }
+    CHECK(NVSPartitionTestHelper::get_erase_ops() == 0);
+}
+
 TEST_CASE("purge erases items left on released pages", "[nvs]")
 {
     // TC verifies that an item erased without purging, whose page is then released, is gone from flash after a

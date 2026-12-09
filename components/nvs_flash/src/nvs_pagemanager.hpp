@@ -67,6 +67,8 @@ protected:
 
     void releasePage(Page* page, bool needsErase);
 
+    void recyclePage(Page* page);
+
     void releaseErasedPages();
 
     static bool isErasedFullPage(const Page* page);
@@ -76,6 +78,8 @@ protected:
     uint32_t freeSectorNumber(uint32_t ringIndex) const;
 
     esp_err_t eraseFreeSector(uint32_t ringIndex);
+
+    void setFreeSector(uint32_t ringIndex, uint32_t sectorNumber, bool needsErase);
 
     void pushFreeSector(uint32_t sectorNumber, bool needsErase);
 
