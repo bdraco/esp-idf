@@ -99,16 +99,16 @@ esp_err_t PageManager::eraseFreeSector(uint32_t ringIndex)
     return err;
 }
 
-// With all, erases every free sector that is not blank: released sectors keep the erased items they held until
-// reuse, so a purge erases them. Otherwise, like stock NVS, keeps at least one free sector blank: garbage collection
-// can then move items without erasing first, and firmware without released pages (after an OTA rollback) still
-// finds a free page.
-esp_err_t PageManager::eraseFreeSectors(bool all)
+// Looks at the free sectors from ring position first. With all, erases every one that is not blank: released sectors
+// keep the erased items they held until reuse, so a purge erases them. Otherwise, like stock NVS, keeps at least one
+// blank: garbage collection can then move items without erasing first, and firmware without released pages (after an
+// OTA rollback) still finds a free page.
+esp_err_t PageManager::eraseFreeSectors(bool all, uint32_t first)
 {
-    if (mFreeCount == 0 || mPartition->get_readonly()) {
+    if (mFreeCount <= first || mPartition->get_readonly()) {
         return ESP_OK;
     }
-    for (uint32_t i = 0; i < mFreeCount; ++i) {
+    for (uint32_t i = first; i < mFreeCount; ++i) {
         uint32_t index = freeRingIndex(i);
         if (!(mFreeSectors[index].mValue & FREE_SECTOR_NEEDS_ERASE)) {
             if (!all) {
@@ -121,7 +121,7 @@ esp_err_t PageManager::eraseFreeSectors(bool all)
             }
         }
     }
-    return all ? ESP_OK : eraseFreeSector(mFreeHead);
+    return all ? ESP_OK : eraseFreeSector(freeRingIndex(first));
 }
 
 esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t sectorCount)
@@ -302,7 +302,7 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
         if (mFreeCount == 0) {
             return ESP_ERR_NVS_NO_FREE_PAGES;
         }
-        auto eraseErr = eraseFreeSectors(false);
+        auto eraseErr = eraseFreeSectors(false, 0);
         if (eraseErr != ESP_OK) {
             return eraseErr;
         }
@@ -321,11 +321,13 @@ esp_err_t PageManager::requestNewPage()
 
     // do we have at least two free pages? in that case no erasing is required
     if (mFreeCount >= 2) {
-        auto err = activatePage();
+        // Make sure a sector stays blank behind the one activated before activating it, so a failed erase leaves
+        // nothing activated
+        auto err = eraseFreeSectors(false, 1);
         if (err != ESP_OK) {
             return err;
         }
-        return eraseFreeSectors(false);
+        return activatePage();
     }
 
     // find the page with the highest number of erased items

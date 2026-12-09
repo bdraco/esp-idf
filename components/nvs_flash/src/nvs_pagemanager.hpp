@@ -49,7 +49,7 @@ public:
 
     esp_err_t fillStats(nvs_stats_t& nvsStats);
 
-    esp_err_t eraseFreeSectors(bool all);
+    esp_err_t eraseFreeSectors(bool all, uint32_t first);
 
     uint32_t getBaseSector()
     {

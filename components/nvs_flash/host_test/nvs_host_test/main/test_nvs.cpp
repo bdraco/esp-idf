@@ -545,6 +545,52 @@ TEST_CASE("reboots between page rollovers still use every sector", "[nvs]")
     CHECK(std::all_of(used.begin(), used.end(), [](bool u) { return u; }));
 }
 
+class EraseFailPartition : public NVSPartitionTestHelper {
+public:
+    using NVSPartitionTestHelper::NVSPartitionTestHelper;
+    esp_err_t erase_range(size_t dst_offset, size_t size) override
+    {
+        return failErase ? ESP_ERR_FLASH_OP_FAIL : NVSPartitionTestHelper::erase_range(dst_offset, size);
+    }
+    bool hasBlankSector()
+    {
+        std::vector<uint8_t> sector(nvs::Page::SEC_SIZE);
+        for (uint32_t i = 0; i < get_sectors(); ++i) {
+            TEST_ESP_OK(read_raw(i * nvs::Page::SEC_SIZE, sector.data(), sector.size()));
+            if (std::all_of(sector.begin(), sector.end(), [](uint8_t b) { return b == 0xff; })) {
+                return true;
+            }
+        }
+        return false;
+    }
+    bool failErase = false;
+};
+
+TEST_CASE("a failed erase never leaves a write done without a blank sector", "[nvs]")
+{
+    // TC verifies that when the sector kept blank cannot be erased, a write (or its retry) does not succeed by using
+    // the last blank sector, so firmware without released pages can still load the partition.
+    EraseFailPartition h(TEST_DEFAULT_PARTITION_NAME);
+    nvs::Storage storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+    // Use up the sectors that were blank at the start, so new pages need an erase
+    uint32_t value = 0;
+    for (uint32_t i = 0; i < h.get_sectors() * nvs::Page::ENTRY_COUNT * 2; ++i) {
+        TEST_ESP_OK(storage.writeItem(1, "value", value++, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+    }
+
+    h.failErase = true;
+    bool writeFailed = false;
+    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+        if (storage.writeItem(1, "value", value++, nvs::Page::DEFAULT_PURGE_AFTER_ERASE) == ESP_OK) {
+            CHECK(h.hasBlankSector());
+        } else {
+            writeFailed = true;
+        }
+    }
+    CHECK(writeFailed);
+}
+
 TEST_CASE("purge erases items left on released pages", "[nvs]")
 {
     // TC verifies that an item erased without purging, whose page is then released, is gone from flash after a
