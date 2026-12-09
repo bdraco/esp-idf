@@ -28,6 +28,11 @@ esp_err_t Page::load(Partition *partition, uint32_t sectorNumber)
         return ESP_ERR_INVALID_ARG;
     }
 
+    // The sector number is stored in 16 bits; a larger one would alias a lower sector
+    if (sectorNumber > UINT16_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
     mPartition = partition;
     mSectorNumber = static_cast<uint16_t>(sectorNumber);
     mUsedEntryCount = 0;
