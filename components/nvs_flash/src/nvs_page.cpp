@@ -1242,7 +1242,7 @@ const char* Page::pageStateToName(PageState ps)
 void Page::debugDump() const
 {
     printf("state=%" PRIx32 " (%s) addr=%" PRIx32 " seq=%" PRIu32 "\nfirstUsed=%" PRIu32 " nextFree=%" PRIu32 " used=%" PRIu16 " erased=%" PRIu16 "\n",
-           static_cast<uint32_t>(state()), pageStateToName(state()), baseAddress(), mSeqNumber, static_cast<uint32_t>(mFirstUsedEntry), static_cast<uint32_t>(mNextFreeEntry), mUsedEntryCount, mErasedEntryCount);
+           static_cast<uint32_t>(state()), pageStateToName(state()), baseAddress(), mSeqNumber, static_cast<uint32_t>(mFirstUsedEntry), static_cast<uint32_t>(mNextFreeEntry), static_cast<uint16_t>(mUsedEntryCount), static_cast<uint16_t>(mErasedEntryCount));
     size_t skip = 0;
     for (size_t i = 0; i < ENTRY_COUNT; ++i) {
         printf("%3d: ", static_cast<int>(i));
