@@ -29,12 +29,12 @@ esp_err_t Page::load(Partition *partition, uint32_t sectorNumber)
     }
 
     mPartition = partition;
-    mBaseAddress = sectorNumber * SEC_SIZE;
+    mSectorNumber = static_cast<uint16_t>(sectorNumber);
     mUsedEntryCount = 0;
     mErasedEntryCount = 0;
 
     Header header;
-    auto rc = mPartition->read_raw(mBaseAddress, &header, sizeof(header));
+    auto rc = mPartition->read_raw(baseAddress(), &header, sizeof(header));
     if (rc != ESP_OK) {
         mState = PageState::INVALID;
         return rc;
@@ -51,7 +51,7 @@ esp_err_t Page::load(Partition *partition, uint32_t sectorNumber)
         }
 
         for (uint32_t i = 0; i < SEC_SIZE; i += 4 * BLOCK_SIZE) {
-            rc = mPartition->read_raw(mBaseAddress + i, block, 4 * BLOCK_SIZE);
+            rc = mPartition->read_raw(baseAddress() + i, block, 4 * BLOCK_SIZE);
             if (rc != ESP_OK) {
                 mState = PageState::INVALID;
                 delete[] block;
@@ -76,7 +76,8 @@ esp_err_t Page::load(Partition *partition, uint32_t sectorNumber)
         }
     }
 
-    switch (mState) {
+    // The header state is not covered by the CRC, and mState keeps only its low byte, so check the full value
+    switch (header.mState) {
     case PageState::UNINITIALIZED:
         break;
 
@@ -113,7 +114,7 @@ esp_err_t Page::writeEntry(const Item &item)
         return err;
     }
 
-    if (mFirstUsedEntry == INVALID_ENTRY) {
+    if (mFirstUsedEntry == INVALID_ENTRY_BYTE) {
         mFirstUsedEntry = mNextFreeEntry;
     }
 
@@ -126,8 +127,8 @@ esp_err_t Page::writeEntry(const Item &item)
 esp_err_t Page::writeEntryData(const uint8_t* data, size_t size)
 {
     NVS_ASSERT_OR_RETURN(size % ENTRY_SIZE == 0, ESP_FAIL);
-    NVS_ASSERT_OR_RETURN(mNextFreeEntry != INVALID_ENTRY, ESP_FAIL);
-    NVS_ASSERT_OR_RETURN(mFirstUsedEntry != INVALID_ENTRY, ESP_FAIL);
+    NVS_ASSERT_OR_RETURN(mNextFreeEntry != INVALID_ENTRY_BYTE, ESP_FAIL);
+    NVS_ASSERT_OR_RETURN(mFirstUsedEntry != INVALID_ENTRY_BYTE, ESP_FAIL);
     const uint16_t count = size / ENTRY_SIZE;
 
     uint32_t phyAddr;
@@ -193,7 +194,7 @@ esp_err_t Page::writeItem(uint8_t nsIndex, ItemType datatype, const char* key, c
     NVS_ASSERT_OR_RETURN(totalSize == ENTRY_SIZE ||
                          isVariableLengthType(datatype), ESP_ERR_NVS_VALUE_TOO_LONG);
 
-    if (mNextFreeEntry == INVALID_ENTRY || mNextFreeEntry + entriesCount > ENTRY_COUNT) {
+    if (mNextFreeEntry == INVALID_ENTRY_BYTE || mNextFreeEntry + entriesCount > ENTRY_COUNT) {
         // page will not fit this amount of data
         return ESP_ERR_NVS_PAGE_FULL;
     }
@@ -553,7 +554,7 @@ esp_err_t Page::eraseEntryAndSpan(size_t index, const bool purgeAfterErase)
 esp_err_t Page::updateFirstUsedEntry(size_t index, size_t span)
 {
     NVS_ASSERT_OR_RETURN(index == mFirstUsedEntry, ESP_FAIL);
-    mFirstUsedEntry = INVALID_ENTRY;
+    mFirstUsedEntry = INVALID_ENTRY_BYTE;
     size_t end = mNextFreeEntry;
     EntryState state;
     esp_err_t err;
@@ -575,7 +576,7 @@ esp_err_t Page::updateFirstUsedEntry(size_t index, size_t span)
 
 esp_err_t Page::copyItems(Page &other)
 {
-    if (mFirstUsedEntry == INVALID_ENTRY) {
+    if (mFirstUsedEntry == INVALID_ENTRY_BYTE) {
         return ESP_ERR_NVS_NOT_FOUND;
     }
 
@@ -642,7 +643,7 @@ esp_err_t Page::mLoadEntryTable()
     if (mState == PageState::ACTIVE ||
             mState == PageState::FULL ||
             mState == PageState::FREEING) {
-        auto rc = mPartition->read_raw(mBaseAddress + ENTRY_TABLE_OFFSET, mEntryTable.data(),
+        auto rc = mPartition->read_raw(baseAddress() + ENTRY_TABLE_OFFSET, mEntryTable.data(),
                                        mEntryTable.byteSize());
         if (rc != ESP_OK) {
             mState = PageState::INVALID;
@@ -660,7 +661,7 @@ esp_err_t Page::mLoadEntryTable()
             return err;
         }
         if (state == EntryState::WRITTEN) {
-            if (mFirstUsedEntry == INVALID_ENTRY) {
+            if (mFirstUsedEntry == INVALID_ENTRY_BYTE) {
                 mFirstUsedEntry = i;
             }
             ++mUsedEntryCount;
@@ -894,7 +895,7 @@ esp_err_t Page::initialize()
     header.mVersion = mVersion;
     header.mCrc32 = header.calculateCrc32();
 
-    auto rc = mPartition->write_raw(mBaseAddress, &header, sizeof(header));
+    auto rc = mPartition->write_raw(baseAddress(), &header, sizeof(header));
     if (rc != ESP_OK) {
         mState = PageState::INVALID;
         return rc;
@@ -914,7 +915,7 @@ esp_err_t Page::alterEntryState(size_t index, EntryState state)
     }
     size_t wordToWrite = mEntryTable.getWordIndex(index);
     uint32_t word = mEntryTable.data()[wordToWrite];
-    err = mPartition->write_raw(mBaseAddress + ENTRY_TABLE_OFFSET + static_cast<uint32_t>(wordToWrite) * 4,
+    err = mPartition->write_raw(baseAddress() + ENTRY_TABLE_OFFSET + static_cast<uint32_t>(wordToWrite) * 4,
                                 &word, sizeof(word));
     if (err != ESP_OK) {
         mState = PageState::INVALID;
@@ -942,7 +943,7 @@ esp_err_t Page::alterEntryRangeState(size_t begin, size_t end, EntryState state)
         }
         if (nextWordIndex != wordIndex) {
             uint32_t word = mEntryTable.data()[wordIndex];
-            auto rc = mPartition->write_raw(mBaseAddress + ENTRY_TABLE_OFFSET + static_cast<uint32_t>(wordIndex) * 4,
+            auto rc = mPartition->write_raw(baseAddress() + ENTRY_TABLE_OFFSET + static_cast<uint32_t>(wordIndex) * 4,
                                             &word, 4);
             if (rc != ESP_OK) {
                 return rc;
@@ -956,7 +957,7 @@ esp_err_t Page::alterEntryRangeState(size_t begin, size_t end, EntryState state)
 esp_err_t Page::alterPageState(PageState state)
 {
     uint32_t state_val = static_cast<uint32_t>(state);
-    auto rc = mPartition->write_raw(mBaseAddress, &state_val, sizeof(state));
+    auto rc = mPartition->write_raw(baseAddress(), &state_val, sizeof(state));
     if (rc != ESP_OK) {
         mState = PageState::INVALID;
         return rc;
@@ -1170,15 +1171,15 @@ esp_err_t Page::setVersion(uint8_t ver)
 
 esp_err_t Page::erase()
 {
-    auto rc = mPartition->erase_range(mBaseAddress, SEC_SIZE);
+    auto rc = mPartition->erase_range(baseAddress(), SEC_SIZE);
     if (rc != ESP_OK) {
         mState = PageState::INVALID;
         return rc;
     }
     mUsedEntryCount = 0;
     mErasedEntryCount = 0;
-    mFirstUsedEntry = INVALID_ENTRY;
-    mNextFreeEntry = INVALID_ENTRY;
+    mFirstUsedEntry = INVALID_ENTRY_BYTE;
+    mNextFreeEntry = INVALID_ENTRY_BYTE;
     mState = PageState::UNINITIALIZED;
     mHashList.clear();
     return ESP_OK;
@@ -1241,7 +1242,7 @@ const char* Page::pageStateToName(PageState ps)
 void Page::debugDump() const
 {
     printf("state=%" PRIx32 " (%s) addr=%" PRIx32 " seq=%" PRIu32 "\nfirstUsed=%" PRIu32 " nextFree=%" PRIu32 " used=%" PRIu16 " erased=%" PRIu16 "\n",
-           static_cast<uint32_t>(mState), pageStateToName(mState), mBaseAddress, mSeqNumber, static_cast<uint32_t>(mFirstUsedEntry), static_cast<uint32_t>(mNextFreeEntry), mUsedEntryCount, mErasedEntryCount);
+           static_cast<uint32_t>(state()), pageStateToName(state()), baseAddress(), mSeqNumber, static_cast<uint32_t>(mFirstUsedEntry), static_cast<uint32_t>(mNextFreeEntry), mUsedEntryCount, mErasedEntryCount);
     size_t skip = 0;
     for (size_t i = 0; i < ENTRY_COUNT; ++i) {
         printf("%3d: ", static_cast<int>(i));

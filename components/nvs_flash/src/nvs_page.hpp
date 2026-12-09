@@ -202,7 +202,7 @@ protected:
     esp_err_t getEntryAddress(size_t entry, uint32_t *address) const
     {
         NVS_ASSERT_OR_RETURN(entry < ENTRY_COUNT, ESP_FAIL);
-        *address =  mBaseAddress + ENTRY_DATA_OFFSET + static_cast<uint32_t>(entry) * ENTRY_SIZE;
+        *address =  baseAddress() + ENTRY_DATA_OFFSET + static_cast<uint32_t>(entry) * ENTRY_SIZE;
         return ESP_OK;
     }
 
@@ -210,16 +210,45 @@ protected:
 
 
 protected:
-    uint32_t mBaseAddress = 0;
-    PageState mState = PageState::INVALID;
+    // A PageState in one byte: the states differ only in their low byte, and INVALID is zero
+    class PackedPageState
+    {
+    public:
+        PackedPageState& operator=(PageState state)
+        {
+            mValue = static_cast<uint8_t>(static_cast<uint32_t>(state));
+            return *this;
+        }
+        operator PageState() const
+        {
+            return mValue == 0 ? PageState::INVALID : static_cast<PageState>(UINT32_C(0xffffff00) | mValue);
+        }
+        bool operator==(PageState state) const
+        {
+            return mValue == static_cast<uint8_t>(static_cast<uint32_t>(state));
+        }
+        bool operator!=(PageState state) const
+        {
+            return !(*this == state);
+        }
+
+    private:
+        uint8_t mValue = 0;
+    };
+
+    // Entry indices and counts fit in a byte; INVALID_ENTRY is stored as this value
+    static const uint8_t INVALID_ENTRY_BYTE = UINT8_MAX;
+    static_assert(ENTRY_COUNT < INVALID_ENTRY_BYTE, "entry indices must fit in a byte");
+
+    uint32_t baseAddress() const
+    {
+        return static_cast<uint32_t>(mSectorNumber) * SEC_SIZE;
+    }
+
+    // Largest first, so the byte fields share the last word
     uint32_t mSeqNumber = UINT32_MAX;
-    uint8_t mVersion = NVS_VERSION;
     typedef CompressedEnumTable<EntryState, 2, ENTRY_COUNT> TEntryTable;
     TEntryTable mEntryTable;
-    size_t mNextFreeEntry = INVALID_ENTRY;
-    size_t mFirstUsedEntry = INVALID_ENTRY;
-    uint16_t mUsedEntryCount = 0;
-    uint16_t mErasedEntryCount = 0;
 
     /**
      * This hash list stores hashes of namespace index, key, and ChunkIndex for quick lookup when searching items.
@@ -227,6 +256,14 @@ protected:
     HashList mHashList;
 
     Partition *mPartition;
+
+    uint16_t mSectorNumber = 0;
+    PackedPageState mState;
+    uint8_t mVersion = NVS_VERSION;
+    uint8_t mNextFreeEntry = INVALID_ENTRY_BYTE;
+    uint8_t mFirstUsedEntry = INVALID_ENTRY_BYTE;
+    uint8_t mUsedEntryCount = 0;
+    uint8_t mErasedEntryCount = 0;
 
     static const uint32_t HEADER_OFFSET = NVS_CONST_PAGE_HEADER_OFFSET;
     static const uint32_t ENTRY_TABLE_OFFSET = NVS_CONST_PAGE_ENTRY_TABLE_OFFSET;
