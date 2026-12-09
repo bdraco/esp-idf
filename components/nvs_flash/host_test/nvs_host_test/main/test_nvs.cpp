@@ -1285,6 +1285,53 @@ TEST_CASE("Iterator with not matching type iterates correctly", "[nvs]")
     TEST_ESP_OK(nvs_flash_deinit_partition(TEST_DEFAULT_PARTITION_NAME));
 }
 
+TEST_CASE("Iterator continues after writes release its page", "[nvs]")
+{
+    // TC verifies that an open iterator survives writes that release the page it stopped on: the entries on two
+    // pages are erased, both pages are released when a new page is needed, and nvs_entry_next still finds the
+    // entry on a newer page.
+    TEST_ESP_OK(nvs_flash_erase_partition(TEST_DEFAULT_PARTITION_NAME));
+    TEST_ESP_OK(nvs_flash_init_partition(TEST_DEFAULT_PARTITION_NAME));
+
+    nvs_handle_t iterated;
+    nvs_handle_t filler;
+    TEST_ESP_OK(nvs_open_from_partition(TEST_DEFAULT_PARTITION_NAME, "iterated", NVS_READWRITE, &iterated));
+    TEST_ESP_OK(nvs_open_from_partition(TEST_DEFAULT_PARTITION_NAME, "filler", NVS_READWRITE, &filler));
+
+    // "first" and "second" each end up on their own FULL page, "third" on a newer one
+    const char *keys[] = {"first", "second", "third"};
+    for (uint32_t k = 0; k < 3; ++k) {
+        TEST_ESP_OK(nvs_set_u32(iterated, keys[k], k));
+        for (uint32_t i = 0; k < 2 && i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+            TEST_ESP_OK(nvs_set_u32(filler, "f", i));
+        }
+    }
+
+    nvs_iterator_t it = nullptr;
+    nvs_entry_info_t info;
+    TEST_ESP_OK(nvs_entry_find(TEST_DEFAULT_PARTITION_NAME, "iterated", NVS_TYPE_ANY, &it));
+    TEST_ESP_OK(nvs_entry_next(&it));
+    TEST_ESP_OK(nvs_entry_info(it, &info));
+    CHECK(strcmp(info.key, "second") == 0);
+
+    // Leave both pages with no items, then write until they are released
+    TEST_ESP_OK(nvs_erase_key(iterated, "first"));
+    TEST_ESP_OK(nvs_erase_key(iterated, "second"));
+    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+        TEST_ESP_OK(nvs_set_u32(filler, "f", i));
+    }
+
+    TEST_ESP_OK(nvs_entry_next(&it));
+    TEST_ESP_OK(nvs_entry_info(it, &info));
+    CHECK(strcmp(info.key, "third") == 0);
+    CHECK(nvs_entry_next(&it) == ESP_ERR_NVS_NOT_FOUND);
+    nvs_release_iterator(it);
+
+    nvs_close(filler);
+    nvs_close(iterated);
+    TEST_ESP_OK(nvs_flash_deinit_partition(TEST_DEFAULT_PARTITION_NAME));
+}
+
 TEST_CASE("wifi test", "[nvs]")
 {
     // TC verifies that NVS API works as expected for WiFi related items.

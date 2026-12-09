@@ -227,6 +227,14 @@ esp_err_t PageManager::requestNewPage()
 
     Page* erasedPage = maxUnusedItemsPageIt;
 
+    // Hold the object for the new page before marking the old one FREEING, so running out of memory cannot leave
+    // a page half garbage collected
+    Page* newPageObject = takePage();
+    if (newPageObject == nullptr) {
+        return ESP_ERR_NO_MEM;
+    }
+    mSparePage.reset(newPageObject);
+
 #ifndef NDEBUG
     size_t usedEntries = erasedPage->getUsedEntryCount();
 #endif

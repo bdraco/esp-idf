@@ -1088,7 +1088,7 @@ bool Storage::findEntry(nvs_opaque_iterator_t* it, const char* namespace_name)
 {
     it->entryIndex = 0;
     it->nsIndex = Page::NS_ANY;
-    it->page = mPageManager.begin();
+    it->pageSeqNumber = 0;
 
     if(namespace_name != nullptr) {
         if(createOrOpenNamespace(namespace_name, false, it->nsIndex) != ESP_OK) {
@@ -1103,7 +1103,7 @@ bool Storage::findEntryNs(nvs_opaque_iterator_t* it, uint8_t nsIndex)
 {
     it->entryIndex = 0;
     it->nsIndex = nsIndex;
-    it->page = mPageManager.begin();
+    it->pageSeqNumber = 0;
 
     return nextEntry(it);
 }
@@ -1127,13 +1127,24 @@ bool Storage::nextEntry(nvs_opaque_iterator_t* it)
     Item item;
     esp_err_t err;
 
-    for(auto page = it->page; page != mPageManager.end(); ++page) {
+    // Resume at the first page at least as new as the last one; a page that has no sequence number yet is the
+    // newest. If the last page is gone, start the next one from its first entry.
+    auto page = mPageManager.begin();
+    uint32_t seqNumber = 0;
+    while (page != mPageManager.end() && page->getSeqNumber(seqNumber) == ESP_OK && seqNumber < it->pageSeqNumber) {
+        ++page;
+    }
+    if (page == mPageManager.end() || page->getSeqNumber(seqNumber) != ESP_OK || seqNumber != it->pageSeqNumber) {
+        it->entryIndex = 0;
+    }
+
+    for(; page != mPageManager.end(); ++page) {
         do {
             err = page->findItem(it->nsIndex, (ItemType)it->type, nullptr, it->entryIndex, item);
             it->entryIndex += item.span;
             if(err == ESP_OK && isIterableItem(item) && !isMultipageBlob(item)) {
                 fillEntryInfo(item, it->entry_info);
-                it->page = page;
+                page->getSeqNumber(it->pageSeqNumber);
                 return true;
             }
         } while(err != ESP_ERR_NVS_NOT_FOUND);
