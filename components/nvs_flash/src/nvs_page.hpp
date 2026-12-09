@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -210,7 +210,8 @@ protected:
 
 
 protected:
-    // A PageState in one byte: every state is its low byte sign-extended (INVALID is zero, the others all ones above it)
+    // A PageState in one byte: each state is its low byte sign-extended (INVALID is zero, the others are all ones
+    // above it)
     class PackedPageState
     {
     public:
