@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -61,8 +61,8 @@ void PageManager::releasePage(Page* page, bool needsErase)
 }
 
 // A FULL page whose items have all been erased holds no data, so it needs no Page object. Its sector joins the free
-// ring without being erased; blank sectors ahead of it are used first, so it is erased when stock NVS would have
-// garbage collected it. The newest page stays, so the list is never empty.
+// ring without being erased and is erased when it is reused, after the blank sectors ahead of it. The newest page
+// stays, so the list is never empty.
 void PageManager::releaseErasedPages()
 {
     for (auto it = begin(); it != end();) {
@@ -103,9 +103,8 @@ esp_err_t PageManager::eraseReleasedSectors()
     return ESP_OK;
 }
 
-// Like stock NVS, keeps a blank sector among the free ones from ring position first on: garbage collection can then
-// move items without erasing first, and firmware without released pages (after an OTA rollback) still finds a free
-// page
+// Keeps a blank sector among the free ones from ring position first on, so that garbage collection can move items
+// without erasing first, and versions that keep a Page object for every sector can still load the partition
 esp_err_t PageManager::keepBlankSector(uint32_t first)
 {
     if (mFreeCount <= first) {
@@ -166,7 +165,7 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
         }
     }
     // FULL pages with no items need no Page object. The list is in sequence order, so their sectors go behind the
-    // blank ones oldest first, the order in which stock garbage collection would reuse them.
+    // blank ones oldest first, the order in which garbage collection would pick them.
     releaseErasedPages();
 
     if (mPageList.empty()) {
@@ -278,8 +277,7 @@ esp_err_t PageManager::requestNewPage()
 
     // do we have at least two free pages? in that case no erasing is required
     if (mFreeCount >= 2) {
-        // Make sure a sector stays blank behind the one activated before activating it, so a failed erase leaves
-        // nothing activated
+        // Erase the sector that stays blank before activating, so a failed erase leaves nothing activated
         auto err = keepBlankSector(1);
         if (err != ESP_OK) {
             return err;

@@ -495,7 +495,7 @@ TEST_CASE("storage releases pages whose items were all erased", "[nvs]")
             CHECK(storage.getUsedPageCount() <= 2);
         }
     }
-    // Like stock, a sector stays physically erased, so firmware without released pages can still load the partition
+    // A sector stays blank, so versions that keep a Page object for every sector can still load the partition
     CHECK(hasBlankSector(h));
 
     StoragePageCountHelper storage(&h);
@@ -531,7 +531,7 @@ TEST_CASE("pages released on load are used after the blank pages", "[nvs]")
 
 TEST_CASE("reboots between page rollovers still use every sector", "[nvs]")
 {
-    // TC verifies that sectors released while loading are reused oldest first, as stock garbage collection does, so
+    // TC verifies that sectors released while loading are reused oldest first, as garbage collection picks them, so
     // a device that reboots after each page rollover spreads its writes over every sector.
     NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
     std::vector<bool> used(h.get_sectors());
