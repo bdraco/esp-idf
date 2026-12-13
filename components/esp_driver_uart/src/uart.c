@@ -1439,6 +1439,11 @@ static void UART_ISR_ATTR uart_rx_intr_handler_default(void *param)
             }
             if (p_uart->rx_buffer_full_flg == false) {
                 rx_fifo_len = uart_hal_get_rxfifo_len(&(uart_context[uart_num].hal));
+                // On some chips (ESP32-C6 for one) the RX FIFO takes a few bytes more than SOC_UART_FIFO_LEN
+                // before it flags overflow; never read more than the stash buffer holds, the rest comes next time
+                if (rx_fifo_len > UART_HW_FIFO_LEN(uart_num)) {
+                    rx_fifo_len = UART_HW_FIFO_LEN(uart_num);
+                }
                 if ((p_uart_obj[uart_num]->rx_always_timeout_flg) && !(uart_intr_status & UART_INTR_RXFIFO_TOUT)) {
                     rx_fifo_len--; // leave one byte in the fifo in order to trigger uart_intr_rxfifo_tout
                 }
